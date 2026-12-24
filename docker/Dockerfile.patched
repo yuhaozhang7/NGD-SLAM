@@ -1,0 +1,15 @@
+# Optional variant: the demo image with docker/robustness.patch (guards against the crashes seen in some runs, two
+# initialisation fixes, and a constant-velocity pose when optical flow fails). It does not make walking_rpy more accurate.
+# Build the main image first, then:
+#   docker build --progress=plain -f docker/Dockerfile.patched -t ngdslam:patched .
+# Run it like the main image.
+FROM ngdslam:demo
+USER root
+COPY docker/robustness.patch /tmp/robustness.patch
+RUN patch -p1 < /tmp/robustness.patch \
+    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build -j2 --target g2o \
+    && cmake --build build -j2 --target rgbd_tum \
+    && rm -rf /opt/ngd/build
+USER slam
+CMD ["bash", "/opt/ngd/docker/run_demo.sh"]

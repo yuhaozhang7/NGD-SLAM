@@ -1,0 +1,79 @@
+diff --git a/include/YOLO.h b/include/YOLO.h
+index 45b605d..ecfab30 100644
+--- a/include/YOLO.h
++++ b/include/YOLO.h
+@@ -42,7 +42,7 @@ namespace ORB_SLAM3
+             std::mutex mOutputMutex;
+             std::mutex mMutexFinish;
+ 
+-            bool mbFinishRequested;
++            bool mbFinishRequested = false;
+ 
+         private:
+             float confThreshold;
+diff --git a/src/ORBmatcher.cc b/src/ORBmatcher.cc
+index 1d6cecb..3a9f7ce 100644
+--- a/src/ORBmatcher.cc
++++ b/src/ORBmatcher.cc
+@@ -2036,12 +2036,24 @@ namespace ORB_SLAM3
+         if (CurrImg.channels() > 1)
+             cv::cvtColor(CurrImg, CurrImg, cv::COLOR_BGR2GRAY);
+ 
++        // OpenCV rejects an empty point list; report "no matches" so that ORB tracking takes over
++        if (lastKeyPoints.empty())
++        {
++            CurrentFrame.N = 0;
++            return 0;
++        }
++
+         // Find matches using LK optical flow
+         cv::calcOpticalFlowPyrLK(LastImg, CurrImg, lastKeyPoints, currKeyPoints, status, error);
+         
+         // Remove points without match
+         for (size_t i = 0; i < currKeyPoints.size(); i++)
+         {
++            // A tracked point can lie outside the image
++            if (status[i] && (currKeyPoints[i].x < 0 || currKeyPoints[i].y < 0 ||
++                              currKeyPoints[i].x >= imMask.cols || currKeyPoints[i].y >= imMask.rows))
++                continue;
++
+             if (status[i] && imMask.at<uchar>(currKeyPoints[i].y, currKeyPoints[i].x) == 0)
+             {
+                 cv::KeyPoint kp(currKeyPoints[i], 1.0f);
+diff --git a/src/OptimizableTypes.cpp b/src/OptimizableTypes.cpp
+index eb8ee98..19a73bd 100644
+--- a/src/OptimizableTypes.cpp
++++ b/src/OptimizableTypes.cpp
+@@ -147,7 +147,7 @@ namespace ORB_SLAM3 {
+         double y = xyz_trans[1];
+         double z = xyz_trans[2];
+ 
+-        auto projectJac = -pCamera->projectJac(xyz_trans);
++        const Eigen::Matrix<double,2,3> projectJac = -pCamera->projectJac(xyz_trans);
+ 
+         _jacobianOplusXi =  projectJac * T.rotation().toRotationMatrix();
+ 
+diff --git a/src/Tracking.cc b/src/Tracking.cc
+index 678dd63..93aea71 100644
+--- a/src/Tracking.cc
++++ b/src/Tracking.cc
+@@ -3052,6 +3052,8 @@ bool Tracking::TrackWithOpticalFlow()
+     {
+         std::cout << "Not enough matches for SearchByOpticalFlow() !!" << std::endl;
+         mnMatchesInliers = 0;
++        // Constant-velocity prediction as the initial pose of the ORB tracking (paper, Section III)
++        mCurrentFrame.SetPose(mVelocityLK * mLastFrameLK.GetPose());
+         return false;
+     }
+ 
+@@ -4309,7 +4311,9 @@ void Tracking::PredictCurrentMask()
+ 
+         for(size_t j = 0; j < status.size(); ++j)
+         {
+-            if(status[j]) 
++            // A tracked point can lie outside the image
++            if(status[j] && currDynaPoints[j].x >= 0 && currDynaPoints[j].y >= 0 &&
++               currDynaPoints[j].x < mImDepth2.cols && currDynaPoints[j].y < mImDepth2.rows)
+             {
+                 float depth = mImDepth2.at<float>(currDynaPoints[j].y, currDynaPoints[j].x);
+                 if (depth >= 0.05) trackedDynaPoints.push_back(cv::Point3f(currDynaPoints[j].x, currDynaPoints[j].y, depth));
